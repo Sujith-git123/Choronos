@@ -1,0 +1,8 @@
+"Benchmark","Mode","Threads","Samples","Score","Score Error (99.9%)","Unit"
+"io.chronos.benchmarks.ChronosMicrobenchmarks.agingScoreCalculation","thrpt",1,3,39.820097,12.301155,"ops/us"
+"io.chronos.benchmarks.ChronosMicrobenchmarks.arrayBlockingQueueOfferPoll","thrpt",4,3,8.399982,8.552168,"ops/us"
+"io.chronos.benchmarks.ChronosMicrobenchmarks.atomicIntegerIncrement","thrpt",4,3,29.141217,1.797460,"ops/us"
+"io.chronos.benchmarks.ChronosMicrobenchmarks.boundedPriorityQueueOfferPoll","thrpt",4,3,7.313915,1.188547,"ops/us"
+"io.chronos.benchmarks.ChronosMicrobenchmarks.concurrentHashMapPutGet","thrpt",4,3,21.004390,14.806488,"ops/us"
+"io.chronos.benchmarks.ChronosMicrobenchmarks.longAdderIncrement","thrpt",4,3,210.991374,10.943695,"ops/us"
+"io.chronos.benchmarks.ChronosMicrobenchmarks.synchronizedMapPutGet","thrpt",4,3,3.718468,6.356353,"ops/us"

@@ -1,0 +1,29 @@
+groups:
+  - name: chronos_alerts
+    rules:
+      - alert: ChronosWorkerDown
+        expr: up{job="chronos-workers"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Chronos worker unreachable ({{ $labels.instance }})"
+          description: "Prometheus failed to scrape worker metrics for 30s; verify heartbeat and lease recovery."
+
+      - alert: ChronosFencedOutSpike
+        expr: increase(chronos_worker_jobs_fenced_out_total[5m]) > 5
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated fenced-out writes on {{ $labels.worker_id }}"
+          description: "Multiple stale-generation completions were rejected in the last 5 minutes (possible GC pauses or network stalls)."
+
+      - alert: ChronosWorkerQueueSaturated
+        expr: chronos_worker_available_capacity == 0
+        for: 60s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker queue saturated on {{ $labels.worker_id }}"
+          description: "Local bounded priority queue has been full for over 60 seconds."

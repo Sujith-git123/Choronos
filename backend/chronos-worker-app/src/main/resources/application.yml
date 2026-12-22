@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: chronos-worker
+  datasource:
+    url: ${CHRONOS_DB_URL:jdbc:postgresql://localhost:5432/chronos}
+    username: ${CHRONOS_DB_USERNAME:chronos}
+    password: ${CHRONOS_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${CHRONOS_WORKER_DB_POOL_MAX:8}
+      minimum-idle: 2
+      connection-timeout: 5000
+  data:
+    redis:
+      host: ${CHRONOS_REDIS_HOST:localhost}
+      port: ${CHRONOS_REDIS_PORT:6379}
+      timeout: 2000ms
+
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    # Redis is strictly auxiliary; losing Redis must never mark workers DOWN.
+    redis:
+      enabled: ${CHRONOS_REDIS_HEALTH_ENABLED:false}
+
+chronos:
+  worker:
+    worker-id: ${CHRONOS_WORKER_ID:}
+    pool-core-size: ${CHRONOS_WORKER_CORE_THREADS:4}
+    pool-max-size: ${CHRONOS_WORKER_MAX_THREADS:8}
+    queue-capacity: ${CHRONOS_WORKER_QUEUE_CAPACITY:64}
+    max-claim-batch-size: ${CHRONOS_WORKER_CLAIM_BATCH:16}
+    lease-seconds: ${CHRONOS_WORKER_LEASE_SECONDS:30}
+    heartbeat-interval-ms: ${CHRONOS_WORKER_HEARTBEAT_MS:5000}
+    poll-interval-ms: ${CHRONOS_WORKER_POLL_MS:500}
+    shutdown-grace-seconds: ${CHRONOS_WORKER_SHUTDOWN_GRACE_SECONDS:30}
+    redis-wakeup-enabled: ${CHRONOS_REDIS_ENABLED:false}

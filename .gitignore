@@ -1,0 +1,21 @@
+# Secrets & local environment
+.env
+*.pem
+*.key
+
+# Maven / Java
+backend/**/target/
+*.class
+*.log
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

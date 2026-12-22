@@ -1,0 +1,160 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chronos-postgres
+    environment:
+      POSTGRES_DB: ${CHRONOS_DB_NAME:-chronos}
+      POSTGRES_USER: ${CHRONOS_DB_USERNAME:-chronos}
+      POSTGRES_PASSWORD: ${CHRONOS_DB_PASSWORD:-chronos_local}
+    command:
+      - "postgres"
+      - "-c"
+      - "autovacuum_vacuum_scale_factor=0.02"
+      - "-c"
+      - "autovacuum_analyze_scale_factor=0.01"
+      - "-c"
+      - "max_connections=100"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CHRONOS_DB_USERNAME:-chronos} -d ${CHRONOS_DB_NAME:-chronos}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: chronos-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.control-plane
+    container_name: chronos-control-plane
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      CHRONOS_DB_URL: jdbc:postgresql://postgres:5432/${CHRONOS_DB_NAME:-chronos}
+      CHRONOS_DB_USERNAME: ${CHRONOS_DB_USERNAME:-chronos}
+      CHRONOS_DB_PASSWORD: ${CHRONOS_DB_PASSWORD:-chronos_local}
+      CHRONOS_REDIS_HOST: redis
+      CHRONOS_REDIS_PORT: 6379
+      CHRONOS_REDIS_ENABLED: ${CHRONOS_REDIS_ENABLED:-true}
+      CHRONOS_FAULT_INJECTION_ENABLED: ${CHRONOS_FAULT_INJECTION_ENABLED:-true}
+      CHRONOS_CORS_ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000
+    ports:
+      - "8080:8080"
+
+  worker-1:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    container_name: chronos-worker-1
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8081
+      CHRONOS_WORKER_ID: worker-node-1
+      CHRONOS_DB_URL: jdbc:postgresql://postgres:5432/${CHRONOS_DB_NAME:-chronos}
+      CHRONOS_DB_USERNAME: ${CHRONOS_DB_USERNAME:-chronos}
+      CHRONOS_DB_PASSWORD: ${CHRONOS_DB_PASSWORD:-chronos_local}
+      CHRONOS_REDIS_HOST: redis
+      CHRONOS_REDIS_ENABLED: ${CHRONOS_REDIS_ENABLED:-true}
+      CHRONOS_WORKER_CORE_THREADS: 4
+      CHRONOS_WORKER_MAX_THREADS: 8
+      CHRONOS_WORKER_QUEUE_CAPACITY: 64
+    ports:
+      - "8081:8081"
+
+  worker-2:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    container_name: chronos-worker-2
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8082
+      CHRONOS_WORKER_ID: worker-node-2
+      CHRONOS_DB_URL: jdbc:postgresql://postgres:5432/${CHRONOS_DB_NAME:-chronos}
+      CHRONOS_DB_USERNAME: ${CHRONOS_DB_USERNAME:-chronos}
+      CHRONOS_DB_PASSWORD: ${CHRONOS_DB_PASSWORD:-chronos_local}
+      CHRONOS_REDIS_HOST: redis
+      CHRONOS_REDIS_ENABLED: ${CHRONOS_REDIS_ENABLED:-true}
+      CHRONOS_WORKER_CORE_THREADS: 4
+      CHRONOS_WORKER_MAX_THREADS: 8
+      CHRONOS_WORKER_QUEUE_CAPACITY: 64
+    ports:
+      - "8082:8082"
+
+  worker-3:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    container_name: chronos-worker-3
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8083
+      CHRONOS_WORKER_ID: worker-node-3
+      CHRONOS_DB_URL: jdbc:postgresql://postgres:5432/${CHRONOS_DB_NAME:-chronos}
+      CHRONOS_DB_USERNAME: ${CHRONOS_DB_USERNAME:-chronos}
+      CHRONOS_DB_PASSWORD: ${CHRONOS_DB_PASSWORD:-chronos_local}
+      CHRONOS_REDIS_HOST: redis
+      CHRONOS_REDIS_ENABLED: ${CHRONOS_REDIS_ENABLED:-true}
+      CHRONOS_WORKER_CORE_THREADS: 4
+      CHRONOS_WORKER_MAX_THREADS: 8
+      CHRONOS_WORKER_QUEUE_CAPACITY: 64
+    ports:
+      - "8083:8083"
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: chronos-prometheus
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    container_name: chronos-grafana
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${CHRONOS_GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${CHRONOS_GRAFANA_ADMIN_PASSWORD:-chronos_local}
+    volumes:
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.frontend
+    container_name: chronos-frontend
+    depends_on:
+      - control-plane
+    ports:
+      - "5173:80"
+
+volumes:
+  postgres_data:

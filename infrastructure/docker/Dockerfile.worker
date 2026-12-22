@@ -1,0 +1,14 @@
+FROM maven:3.9.9-eclipse-temurin-21 AS build
+WORKDIR /workspace
+COPY backend ./backend
+RUN mvn -f backend/pom.xml -pl chronos-worker-app -am package -DskipTests -B
+
+FROM eclipse-temurin:21-jre-alpine
+RUN addgroup -S chronos && adduser -S chronos -G chronos
+WORKDIR /app
+COPY --from=build /workspace/backend/chronos-worker-app/target/chronos-worker-app-*.jar app.jar
+USER chronos
+EXPOSE 8081
+HEALTHCHECK --interval=10s --timeout=3s --start-period=25s --retries=5 \
+  CMD wget -qO- http://localhost:${SERVER_PORT:-8081}/actuator/health | grep -q '"status":"UP"' || exit 1
+ENTRYPOINT ["java", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

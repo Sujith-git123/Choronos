@@ -1,0 +1,5 @@
+strategy,ops,elapsed_ms,ops_per_sec,actual
+synchronized,1600000,204,7826793,1600000
+AtomicInteger,1600000,76,20920557,1600000
+ReentrantLock,1600000,129,12358992,1600000
+LongAdder,1600000,18,87922716,1600000

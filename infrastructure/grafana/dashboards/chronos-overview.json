@@ -1,0 +1,74 @@
+{
+  "title": "Chronos — Distributed Job Engine Overview",
+  "uid": "chronos-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Active Threads by Worker",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "chronos_worker_active_threads", "legendFormat": "{{worker_id}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Local Bounded Queue Depth by Worker",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "chronos_worker_queued_tasks", "legendFormat": "{{worker_id}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Job Completion Rate (jobs/s)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(chronos_worker_jobs_completed_total[1m])) by (worker_id)", "legendFormat": "{{worker_id}} completed" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Failures, Retries & Fenced-Out Rate",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(chronos_worker_jobs_failed_total[1m]))", "legendFormat": "failed/s" },
+        { "expr": "sum(rate(chronos_worker_jobs_retried_total[1m]))", "legendFormat": "retried/s" },
+        { "expr": "sum(rate(chronos_worker_jobs_fenced_out_total[1m]))", "legendFormat": "fenced_out/s" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Available Local Capacity",
+      "gridPos": { "x": 0, "y": 16, "w": 8, "h": 5 },
+      "targets": [
+        { "expr": "sum(chronos_worker_available_capacity)", "legendFormat": "capacity" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Rejected Tasks (Backpressure)",
+      "gridPos": { "x": 8, "y": 16, "w": 8, "h": 5 },
+      "targets": [
+        { "expr": "sum(chronos_worker_jobs_rejected_total)", "legendFormat": "rejected" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Up Workers",
+      "gridPos": { "x": 16, "y": 16, "w": 8, "h": 5 },
+      "targets": [
+        { "expr": "sum(up{job=\"chronos-workers\"})", "legendFormat": "up" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: chronos-control-plane
+  datasource:
+    url: ${CHRONOS_DB_URL:jdbc:postgresql://localhost:5432/chronos}
+    username: ${CHRONOS_DB_USERNAME:chronos}
+    password: ${CHRONOS_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${CHRONOS_DB_POOL_MAX:15}
+      minimum-idle: 2
+      connection-timeout: 5000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${CHRONOS_REDIS_HOST:localhost}
+      port: ${CHRONOS_REDIS_PORT:6379}
+      timeout: 2000ms
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+  health:
+    # Redis is strictly auxiliary; losing Redis must never mark the control plane DOWN.
+    redis:
+      enabled: ${CHRONOS_REDIS_HEALTH_ENABLED:false}
+  metrics:
+    tags:
+      service: chronos-control-plane
+
+chronos:
+  max-payload-bytes: 65536
+  redis:
+    enabled: ${CHRONOS_REDIS_ENABLED:false}
+  fault-injection:
+    enabled: ${CHRONOS_FAULT_INJECTION_ENABLED:false}
+  reaper:
+    enabled: ${CHRONOS_REAPER_ENABLED:true}
+    interval-ms: ${CHRONOS_REAPER_INTERVAL_MS:5000}
+    batch-size: ${CHRONOS_REAPER_BATCH_SIZE:50}
+    stale-worker-seconds: ${CHRONOS_STALE_WORKER_SECONDS:30}
+  allowed-job-types:
+    - EMAIL_SIMULATION
+    - REPORT_GENERATION
+    - DATA_PROCESSING
+    - IMAGE_PROCESSING
+    - LONG_RUNNING
+    - RANDOM_FAILURE
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
