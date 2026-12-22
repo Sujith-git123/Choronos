@@ -166,7 +166,7 @@ public class JdbcCoordinationRepository implements CoordinationRepository {
         }
         String claimSql = """
                 WITH candidates AS (
-                    SELECT j.id
+                    SELECT j.id, j.status AS old_status
                     FROM jobs j
                     WHERE j.status IN ('QUEUED', 'RETRY_WAIT')
                       AND j.available_at <= now()
@@ -204,7 +204,7 @@ public class JdbcCoordinationRepository implements CoordinationRepository {
                     version              = j.version + 1
                 FROM candidates c
                 WHERE j.id = c.id
-                RETURNING j.id, j.job_type, j.payload::text, j.priority, j.available_at,
+                RETURNING j.id, c.old_status, j.job_type, j.payload::text, j.priority, j.available_at,
                           j.retry_count, j.max_retries, j.execution_timeout_ms,
                           j.idempotency_key, j.execution_generation, j.lease_expires_at
                 """;
@@ -218,7 +218,9 @@ public class JdbcCoordinationRepository implements CoordinationRepository {
                     .addValue("agingBoost", agingBoost)
                     .addValue("maxBoost", maxBoost);
 
+            List<JobStatus> fromStatuses = new ArrayList<>();
             List<ClaimedJob> claimed = namedJdbc.query(claimSql, params, (rs, rowNum) -> {
+                fromStatuses.add(JobStatus.valueOf(rs.getString("old_status")));
                 UUID jobId = rs.getObject("id", UUID.class);
                 UUID execId = UUID.randomUUID();
                 int retryCount = rs.getInt("retry_count");
@@ -240,7 +242,9 @@ public class JdbcCoordinationRepository implements CoordinationRepository {
                 );
             });
 
-            for (ClaimedJob job : claimed) {
+            for (int i = 0; i < claimed.size(); i++) {
+                ClaimedJob job = claimed.get(i);
+                JobStatus previousStatus = fromStatuses.get(i);
                 namedJdbc.update("""
                         INSERT INTO job_executions (
                             id, job_id, worker_id, execution_generation, attempt_number, status, started_at
@@ -255,7 +259,7 @@ public class JdbcCoordinationRepository implements CoordinationRepository {
                         .addValue("attempt", job.attemptNumber()));
 
                 insertEvent(job.jobId(), workerId, SchedulerEventType.JOB_CLAIMED,
-                        JobStatus.QUEUED, JobStatus.RUNNING, job.executionGeneration(),
+                        previousStatus, JobStatus.RUNNING, job.executionGeneration(),
                         "Claimed by " + workerId + " (gen=" + job.executionGeneration() + ")");
             }
             return claimed;
@@ -650,7 +654,8 @@ public class JdbcCoordinationRepository implements CoordinationRepository {
                         END,
                         retry_count = CASE
                             WHEN e.status = 'CANCEL_REQUESTED' THEN j.retry_count
-                            ELSE j.retry_count + 1
+                            WHEN e.retry_count < e.max_retries THEN j.retry_count + 1
+                            ELSE j.retry_count
                         END,
                         worker_id          = NULL,
                         lease_expires_at   = NULL,

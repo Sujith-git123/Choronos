@@ -176,6 +176,8 @@ class WorkerRuntimeServiceTest {
                 Thread.onSpinWait();
             }
             assertThat(worker.metrics().totalFencedOut()).isGreaterThanOrEqualTo(1L);
+            assertThat(worker.metrics().totalCompleted()).isEqualTo(1L);
+            assertThat(worker.metrics().totalFailed()).isEqualTo(2L);
         } finally {
             worker.stop();
         }

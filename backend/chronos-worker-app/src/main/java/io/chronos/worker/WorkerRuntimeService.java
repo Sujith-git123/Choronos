@@ -102,7 +102,15 @@ public class WorkerRuntimeService implements SmartLifecycle {
                 props.perJobTypeLimits()
         );
 
-        this.workerPool = new ChronosWorkerPool(poolConfig, agingPolicy, clock, metrics, this::releaseUnstartedLease);
+        this.workerPool = new ChronosWorkerPool(
+                poolConfig,
+                agingPolicy,
+                clock,
+                metrics,
+                this::releaseUnstartedLease,
+                false,
+                this::cancelAllActiveForShutdown
+        );
         this.claimerExecutor = Executors.newSingleThreadScheduledExecutor(
                 new NamedWorkerThreadFactory("chronos-claimer-" + props.workerId(), true));
         this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(
@@ -202,8 +210,7 @@ public class WorkerRuntimeService implements SmartLifecycle {
             return;
         }
         try {
-            OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
-            double cpu = Math.max(0.0, os.getSystemLoadAverage());
+            double cpu = readProcessOrSystemCpuLoad();
             Runtime rt = Runtime.getRuntime();
             long usedMem = rt.totalMemory() - rt.freeMemory();
             long maxMem = rt.maxMemory();
@@ -221,8 +228,9 @@ public class WorkerRuntimeService implements SmartLifecycle {
                     )
             );
 
-            List<ExecutionToken> tokens = activeExecutions.values().stream()
-                    .map(exec -> new ExecutionToken(exec.job.jobId(), exec.job.executionGeneration()))
+            // Renew ALL held leases (both actively executing AND waiting in local bounded queue)
+            List<ExecutionToken> tokens = claimedIndex.values().stream()
+                    .map(job -> new ExecutionToken(job.jobId(), job.executionGeneration()))
                     .toList();
 
             if (!tokens.isEmpty()) {
@@ -240,10 +248,17 @@ public class WorkerRuntimeService implements SmartLifecycle {
                     ActiveExecution exec = activeExecutions.get(fencedId);
                     if (exec != null && exec.fencedOut.compareAndSet(false, true)) {
                         metrics.recordFencedOut();
-                        log.warn("Heartbeat detected lost lease (fenced out) for jobId={} gen={}",
+                        log.warn("Heartbeat detected lost lease (fenced out) for active jobId={} gen={}",
                                 fencedId, exec.job.executionGeneration());
                         exec.context.requestCancel(CancelReason.SHUTDOWN);
                         exec.thread.interrupt();
+                    } else if (exec == null) {
+                        ClaimedJob queued = claimedIndex.remove(fencedId);
+                        if (queued != null) {
+                            metrics.recordFencedOut();
+                            log.warn("Heartbeat detected lost lease for queued local jobId={} gen={}; skipping execution",
+                                    fencedId, queued.executionGeneration());
+                        }
                     }
                 }
             }
@@ -253,6 +268,12 @@ public class WorkerRuntimeService implements SmartLifecycle {
     }
 
     private void executeClaimedJob(ClaimedJob job) {
+        ClaimedJob held = claimedIndex.get(job.jobId());
+        if (held == null || held.executionGeneration() != job.executionGeneration()) {
+            log.warn("Skipping execution of locally fenced/released jobId={} gen={}",
+                    job.jobId(), job.executionGeneration());
+            return;
+        }
         Instant deadline = clock.instant().plus(job.executionTimeout());
         JobContext context = new JobContext(
                 job.jobId(),
@@ -303,14 +324,18 @@ public class WorkerRuntimeService implements SmartLifecycle {
         JobResult result = outcome.result();
         boolean accepted;
         switch (result.outcome()) {
-            case SUCCESS -> accepted = coordination.completeJob(
-                    job.jobId(), props.workerId(), job.executionGeneration(), job.executionId(),
-                    result.resultJson(), outcome.durationMs()
-            );
+            case SUCCESS -> {
+                accepted = coordination.completeJob(
+                        job.jobId(), props.workerId(), job.executionGeneration(), job.executionId(),
+                        result.resultJson(), outcome.durationMs()
+                );
+                if (accepted) metrics.recordCompleted(job.jobType());
+            }
             case CANCELLED -> {
                 accepted = coordination.confirmCancelled(
                         job.jobId(), props.workerId(), job.executionGeneration(), job.executionId(), outcome.durationMs()
                 );
+                if (accepted) metrics.recordCancelled();
             }
             case TIMED_OUT -> {
                 if (job.retryCount() < job.maxRetries()) {
@@ -322,7 +347,10 @@ public class WorkerRuntimeService implements SmartLifecycle {
                             "Exceeded timeout of " + job.executionTimeout().toMillis() + "ms",
                             nextAt, outcome.durationMs()
                     );
-                    if (accepted) metrics.recordRetried();
+                    if (accepted) {
+                        metrics.recordRetried();
+                        metrics.recordFailed(job.jobType());
+                    }
                 } else {
                     accepted = coordination.moveToDeadLetter(
                             job.jobId(), props.workerId(), job.executionGeneration(), job.executionId(),
@@ -330,6 +358,7 @@ public class WorkerRuntimeService implements SmartLifecycle {
                             "Exceeded timeout and exhausted retries", true, outcome.durationMs(),
                             JobExecutionStatus.TIMED_OUT.name()
                     );
+                    if (accepted) metrics.recordFailed(job.jobType());
                 }
             }
             case FAILURE -> {
@@ -341,7 +370,10 @@ public class WorkerRuntimeService implements SmartLifecycle {
                             result.errorCode(), result.errorClass(), result.errorMessage(),
                             nextAt, outcome.durationMs()
                     );
-                    if (accepted) metrics.recordRetried();
+                    if (accepted) {
+                        metrics.recordRetried();
+                        metrics.recordFailed(job.jobType());
+                    }
                 } else {
                     accepted = coordination.moveToDeadLetter(
                             job.jobId(), props.workerId(), job.executionGeneration(), job.executionId(),
@@ -349,6 +381,7 @@ public class WorkerRuntimeService implements SmartLifecycle {
                             result.errorClass(), result.errorMessage(), result.retryable(),
                             outcome.durationMs(), JobExecutionStatus.FAILED.name()
                     );
+                    if (accepted) metrics.recordFailed(job.jobType());
                 }
             }
             default -> accepted = false;
@@ -371,6 +404,24 @@ public class WorkerRuntimeService implements SmartLifecycle {
         } catch (RuntimeException e) {
             log.warn("Failed to eagerly release lease for jobId={}; reaper will recover after expiry: {}",
                     jobId, e.getMessage());
+        }
+    }
+
+    private double readProcessOrSystemCpuLoad() {
+        OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
+        if (os instanceof com.sun.management.OperatingSystemMXBean sunOs) {
+            double load = sunOs.getProcessCpuLoad();
+            if (load >= 0.0) {
+                return Math.round(load * 1000.0) / 10.0;
+            }
+        }
+        return Math.max(0.0, os.getSystemLoadAverage());
+    }
+
+    private void cancelAllActiveForShutdown() {
+        for (ActiveExecution exec : activeExecutions.values()) {
+            exec.context.requestCancel(CancelReason.SHUTDOWN);
+            exec.thread.interrupt();
         }
     }
 
@@ -411,14 +462,9 @@ public class WorkerRuntimeService implements SmartLifecycle {
 
         shutdownQuietly(claimerExecutor);
 
-        // Signal cooperative cancellation only if grace period expires inside pool shutdown
+        // Grace-expiry callback inside ChronosWorkerPool signals cooperative cancellation before shutdownNow
         if (workerPool != null) {
             workerPool.gracefulShutdown();
-        }
-
-        for (ActiveExecution exec : activeExecutions.values()) {
-            exec.context.requestCancel(CancelReason.SHUTDOWN);
-            exec.thread.interrupt();
         }
 
         shutdownQuietly(heartbeatExecutor);

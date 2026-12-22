@@ -129,6 +129,8 @@ public final class ProducerConsumerPipeline implements AutoCloseable {
                     metrics.recordCompleted(job.jobType());
                 } catch (RuntimeException e) {
                     metrics.recordFailed(job.jobType());
+                } finally {
+                    metrics.recordExecutionFinished();
                 }
             }
         } finally {

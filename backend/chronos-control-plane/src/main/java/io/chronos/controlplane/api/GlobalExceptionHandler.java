@@ -9,6 +9,7 @@ import io.chronos.domain.exception.UnsupportedJobTypeException;
 import io.chronos.domain.exception.WorkerNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -56,6 +57,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleCyclicDependency(CyclicDependencyException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiErrorResponse.of(ex.errorCode(), ex.getMessage(), null, null));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiErrorResponse.of("DATA_INTEGRITY_CONFLICT",
+                        "Concurrent duplicate or constraint conflict; please retry", null, null));
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)

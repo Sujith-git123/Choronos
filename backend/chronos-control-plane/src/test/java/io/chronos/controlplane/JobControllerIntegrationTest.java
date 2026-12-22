@@ -146,10 +146,17 @@ class JobControllerIntegrationTest {
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.data.status").value("CANCEL_REQUESTED"));
 
-        // Transition to FAILED and verify manual retry
+        // Second cancel on CANCEL_REQUESTED must stay CANCEL_REQUESTED (never clear lease while worker runs)
+        mockMvc.perform(post("/api/v1/jobs/{jobId}/cancel", jobId))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("CANCEL_REQUESTED"))
+                .andExpect(jsonPath("$.data.workerId").value("worker-sim-1"));
+
+        // Transition to FAILED and verify manual retry clears stale cancelRequestedAt & startedAt
         JobEntity failed = jobRepository.findById(jobId).orElseThrow();
         failed.setStatus(JobStatus.FAILED);
         failed.setRetryCount(3);
+        failed.setStartedAt(Instant.now());
         failed.setLastErrorCode("SIMULATED_FAILURE");
         failed.setWorkerId(null);
         failed.setLeaseExpiresAt(null);
@@ -160,6 +167,9 @@ class JobControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("QUEUED"))
                 .andExpect(jsonPath("$.data.retryCount").value(0));
 
-        assertThat(jobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(JobStatus.QUEUED);
+        JobEntity retried = jobRepository.findById(jobId).orElseThrow();
+        assertThat(retried.getStatus()).isEqualTo(JobStatus.QUEUED);
+        assertThat(retried.getCancelRequestedAt()).isNull();
+        assertThat(retried.getStartedAt()).isNull();
     }
 }

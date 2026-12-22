@@ -107,15 +107,22 @@ public class MetricsQueryService {
 
     @Transactional(readOnly = true)
     public OverviewMetrics getOverview() {
-        long queued = jobRepository.countByStatus(JobStatus.QUEUED);
-        long retryWait = jobRepository.countByStatus(JobStatus.RETRY_WAIT);
-        long running = jobRepository.countByStatus(JobStatus.RUNNING)
-                + jobRepository.countByStatus(JobStatus.CANCEL_REQUESTED);
-        long completed = jobRepository.countByStatus(JobStatus.COMPLETED);
-        long failed = jobRepository.countByStatus(JobStatus.FAILED);
-        long dlq = jobRepository.countByStatus(JobStatus.DEAD_LETTER);
-        long cancelled = jobRepository.countByStatus(JobStatus.CANCELLED);
-        long total = jobRepository.count();
+        Map<JobStatus, Long> counts = new java.util.EnumMap<>(JobStatus.class);
+        long total = 0L;
+        for (Object[] row : jobRepository.countGroupedByStatus()) {
+            JobStatus st = (JobStatus) row[0];
+            long c = ((Number) row[1]).longValue();
+            counts.put(st, c);
+            total += c;
+        }
+        long queued = counts.getOrDefault(JobStatus.QUEUED, 0L);
+        long retryWait = counts.getOrDefault(JobStatus.RETRY_WAIT, 0L);
+        long running = counts.getOrDefault(JobStatus.RUNNING, 0L)
+                + counts.getOrDefault(JobStatus.CANCEL_REQUESTED, 0L);
+        long completed = counts.getOrDefault(JobStatus.COMPLETED, 0L);
+        long failed = counts.getOrDefault(JobStatus.FAILED, 0L);
+        long dlq = counts.getOrDefault(JobStatus.DEAD_LETTER, 0L);
+        long cancelled = counts.getOrDefault(JobStatus.CANCELLED, 0L);
 
         List<WorkerEntity> workers = workerRepository.findAll();
         long activeWorkers = workers.stream().filter(w -> "ACTIVE".equalsIgnoreCase(w.getStatus())).count();
@@ -186,18 +193,9 @@ public class MetricsQueryService {
     public LatencyMetrics getLatency(int windowMinutes, String jobType) {
         int safeWindow = Math.clamp(windowMinutes, 1, 1440);
         Instant start = clock.instant().minus(Duration.ofMinutes(safeWindow));
+        String typeFilter = (jobType == null || jobType.isBlank()) ? null : jobType;
 
-        List<Long> durations = executionRepository.findByFinishedAtAfter(start).stream()
-                .filter(e -> e.getDurationMs() != null)
-                .filter(e -> {
-                    if (jobType == null || jobType.isBlank()) return true;
-                    return jobRepository.findById(e.getJobId())
-                            .map(j -> jobType.equals(j.getJobType()))
-                            .orElse(false);
-                })
-                .map(JobExecutionEntity::getDurationMs)
-                .sorted()
-                .toList();
+        List<Long> durations = executionRepository.findSortedDurationsAfter(start, typeFilter);
 
         if (durations.isEmpty()) {
             return new LatencyMetrics(safeWindow, 0, 0.0, 0.0, 0.0, 0.0, 0L);

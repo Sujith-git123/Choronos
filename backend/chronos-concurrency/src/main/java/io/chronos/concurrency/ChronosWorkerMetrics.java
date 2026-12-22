@@ -26,21 +26,19 @@ public final class ChronosWorkerMetrics {
 
     public void recordSubmitted() { submitted.increment(); }
     public void recordExecutionStarted() { currentlyExecuting.incrementAndGet(); }
+    public void recordExecutionFinished() { currentlyExecuting.decrementAndGet(); }
 
     public void recordCompleted(String jobType) {
-        currentlyExecuting.decrementAndGet();
         completed.increment();
         completedByType.computeIfAbsent(jobType, k -> new LongAdder()).increment();
     }
 
     public void recordFailed(String jobType) {
-        currentlyExecuting.decrementAndGet();
         failed.increment();
         failedByType.computeIfAbsent(jobType, k -> new LongAdder()).increment();
     }
 
     public void recordCancelled() {
-        currentlyExecuting.decrementAndGet();
         cancelled.increment();
     }
 

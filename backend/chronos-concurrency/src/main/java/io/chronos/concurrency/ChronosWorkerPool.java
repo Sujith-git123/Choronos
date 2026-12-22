@@ -38,6 +38,7 @@ public final class ChronosWorkerPool implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(ChronosWorkerPool.class);
 
     private final WorkerPoolConfig config;
+    private final AgingPolicy agingPolicy;
     private final BoundedPriorityBlockingQueue<Runnable> workQueue;
     private final ThreadPoolExecutor executor;
     private final ChronosWorkerMetrics metrics;
@@ -45,6 +46,8 @@ public final class ChronosWorkerPool implements AutoCloseable {
     private final AtomicBoolean claimPaused = new AtomicBoolean(false);
     private final AtomicBoolean draining = new AtomicBoolean(false);
     private final Consumer<UUID> leaseReleaseCallback;
+    private final boolean autoRecordOutcomes;
+    private final Runnable onGracePeriodExpired;
 
     public ChronosWorkerPool(
             WorkerPoolConfig config,
@@ -53,9 +56,24 @@ public final class ChronosWorkerPool implements AutoCloseable {
             ChronosWorkerMetrics metrics,
             Consumer<UUID> leaseReleaseCallback
     ) {
+        this(config, agingPolicy, clock, metrics, leaseReleaseCallback, true, () -> {});
+    }
+
+    public ChronosWorkerPool(
+            WorkerPoolConfig config,
+            AgingPolicy agingPolicy,
+            Clock clock,
+            ChronosWorkerMetrics metrics,
+            Consumer<UUID> leaseReleaseCallback,
+            boolean autoRecordOutcomes,
+            Runnable onGracePeriodExpired
+    ) {
         this.config = Objects.requireNonNull(config, "config must not be null");
+        this.agingPolicy = Objects.requireNonNull(agingPolicy, "agingPolicy must not be null");
         this.metrics = Objects.requireNonNull(metrics, "metrics must not be null");
         this.leaseReleaseCallback = Objects.requireNonNull(leaseReleaseCallback, "leaseReleaseCallback must not be null");
+        this.autoRecordOutcomes = autoRecordOutcomes;
+        this.onGracePeriodExpired = onGracePeriodExpired == null ? () -> {} : onGracePeriodExpired;
 
         config.perJobTypeConcurrencyLimits().forEach((type, limit) -> {
             if (limit != null && limit > 0) {
@@ -72,6 +90,7 @@ public final class ChronosWorkerPool implements AutoCloseable {
             metrics.recordRejected();
             claimPaused.set(true);
             if (runnable instanceof PrioritizedRunnable pr) {
+                pr.markRejected();
                 log.warn("Backpressure triggered on workerId={}: releasing unstarted jobId={} type={}",
                         config.workerId(), pr.jobId(), pr.jobType());
                 leaseReleaseCallback.accept(pr.jobId());
@@ -123,11 +142,16 @@ public final class ChronosWorkerPool implements AutoCloseable {
             metrics.recordExecutionStarted();
             try {
                 task.run();
-                metrics.recordCompleted(jobType);
+                if (autoRecordOutcomes) {
+                    metrics.recordCompleted(jobType);
+                }
             } catch (RuntimeException e) {
-                metrics.recordFailed(jobType);
+                if (autoRecordOutcomes) {
+                    metrics.recordFailed(jobType);
+                }
                 throw e;
             } finally {
+                metrics.recordExecutionFinished();
                 if (bulkhead != null) {
                     bulkhead.release();
                 }
@@ -137,10 +161,10 @@ public final class ChronosWorkerPool implements AutoCloseable {
             }
         };
 
-        long rejectedBefore = metrics.totalRejected();
         metrics.recordSubmitted();
-        executor.execute(new PrioritizedRunnable(jobId, jobType, priority, availableAt, guarded));
-        return metrics.totalRejected() == rejectedBefore;
+        PrioritizedRunnable prioritized = new PrioritizedRunnable(jobId, jobType, priority, availableAt, agingPolicy, guarded);
+        executor.execute(prioritized);
+        return !prioritized.wasRejected();
     }
 
     public boolean isClaimPaused() {
@@ -215,7 +239,8 @@ public final class ChronosWorkerPool implements AutoCloseable {
                     TimeUnit.MILLISECONDS
             );
             if (!terminatedCleanly) {
-                log.warn("Grace period elapsed for workerId={}; interrupting remaining active tasks", config.workerId());
+                log.warn("Grace period elapsed for workerId={}; signalling cooperative cancellation before shutdownNow", config.workerId());
+                onGracePeriodExpired.run();
                 List<Runnable> remaining = executor.shutdownNow();
                 released += releaseUnstarted(remaining);
                 terminatedCleanly = executor.awaitTermination(Duration.ofSeconds(5).toMillis(), TimeUnit.MILLISECONDS);

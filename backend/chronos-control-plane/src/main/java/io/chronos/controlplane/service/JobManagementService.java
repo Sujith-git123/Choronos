@@ -112,7 +112,11 @@ public class JobManagementService {
         Instant scheduledAt = request.scheduledAt() != null ? request.scheduledAt() : now;
 
         String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.idempotencyKey());
-        String requestHash = computeRequestHash(request.jobType(), payloadJson, priority, maxRetries, timeoutMs);
+        String requestHash = computeRequestHash(
+                request.jobType(), payloadJson, priority, maxRetries, timeoutMs,
+                request.scheduledAt(),
+                request.dependsOnJobIds() == null ? List.of() : request.dependsOnJobIds()
+        );
 
         Optional<JobEntity> existingOpt = jobRepository.findByIdempotencyKey(idempotencyKey);
         if (existingOpt.isPresent()) {
@@ -222,6 +226,11 @@ public class JobManagementService {
         JobStatus previous = job.getStatus();
         Instant now = clock.instant();
 
+        if (previous == JobStatus.CANCEL_REQUESTED) {
+            log.info("Cancellation already requested for running jobId={} workerId={}", jobId, job.getWorkerId());
+            return new CancellationResult(dtoMapper.toResponse(job), false);
+        }
+
         if (previous == JobStatus.RUNNING) {
             JobStateMachine.validateTransition(previous, JobStatus.CANCEL_REQUESTED);
             job.setStatus(JobStatus.CANCEL_REQUESTED);
@@ -259,7 +268,9 @@ public class JobManagementService {
         job.setStatus(JobStatus.QUEUED);
         job.setRetryCount(0);
         job.setAvailableAt(now);
+        job.setStartedAt(null);
         job.setCompletedAt(null);
+        job.setCancelRequestedAt(null);
         job.setWorkerId(null);
         job.setLeaseExpiresAt(null);
         job.setLastErrorCode(null);
@@ -353,11 +364,15 @@ public class JobManagementService {
             String canonicalPayloadJson,
             JobPriority priority,
             int maxRetries,
-            long timeoutMs
+            long timeoutMs,
+            Instant scheduledAt,
+            List<UUID> dependsOnJobIds
     ) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            String material = "%s|%s|%s|%d|%d".formatted(jobType, canonicalPayloadJson, priority, maxRetries, timeoutMs);
+            String deps = dependsOnJobIds.stream().map(UUID::toString).sorted().reduce((a, b) -> a + "," + b).orElse("");
+            String sched = scheduledAt == null ? "" : scheduledAt.toString();
+            String material = "%s|%s|%s|%d|%d|%s|%s".formatted(jobType, canonicalPayloadJson, priority, maxRetries, timeoutMs, sched, deps);
             return HexFormat.of().formatHex(digest.digest(material.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);

@@ -27,10 +27,6 @@ public class EventStreamService {
     }
 
     public SseEmitter subscribe() {
-        while (emitters.size() >= MAX_SUBSCRIBERS) {
-            SseEmitter oldest = emitters.removeFirst();
-            oldest.complete();
-        }
         SseEmitter emitter = new SseEmitter(EMITTER_TIMEOUT_MS);
         emitter.onCompletion(() -> emitters.remove(emitter));
         emitter.onTimeout(() -> {
@@ -38,7 +34,18 @@ public class EventStreamService {
             emitters.remove(emitter);
         });
         emitter.onError(ex -> emitters.remove(emitter));
-        emitters.add(emitter);
+
+        synchronized (this) {
+            while (emitters.size() >= MAX_SUBSCRIBERS && !emitters.isEmpty()) {
+                try {
+                    SseEmitter oldest = emitters.removeFirst();
+                    oldest.complete();
+                } catch (java.util.NoSuchElementException ignored) {
+                    break;
+                }
+            }
+            emitters.add(emitter);
+        }
 
         try {
             emitter.send(SseEmitter.event()
@@ -46,6 +53,7 @@ public class EventStreamService {
                     .data(metricsService.getOverview()));
         } catch (IOException | RuntimeException e) {
             emitters.remove(emitter);
+            emitter.complete();
         }
         return emitter;
     }
